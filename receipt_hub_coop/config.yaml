@@ -1,5 +1,5 @@
 name: "Receipt Hub Coop"
-version: "0.1.1"
+version: "0.1.2"
 slug: receipt_hub_coop
 description: "Sync your own Coop receipts from Home Assistant with manual MitID sign-in."
 arch:
@@ -21,5 +21,7 @@ backup_exclude:
   - "browser/*"
 options:
   account: "coop"
+  login_trace: false
 schema:
   account: "match(^[a-z0-9][a-z0-9-]{0,39}$)"
+  login_trace: bool

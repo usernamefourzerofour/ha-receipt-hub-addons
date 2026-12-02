@@ -8,10 +8,11 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from getpass import getpass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import aiohttp
 from lxml import html
@@ -22,6 +23,105 @@ COOP_ORIGIN = "https://medlem.coop.dk"
 RECEIPT_PAGE = f"{COOP_ORIGIN}/din-profil/konto-kvitteringer/kvitteringer/"
 API = f"{COOP_ORIGIN}/umbraco/api/receiptsapi"
 LOGOUT_LINK = 'a[href*="RedirectToLogout"]'
+
+
+# Login-sporing: kun parametre, der beskriver login-flowet, vises med værdi.
+# Alt andet (code, state, nonce, tokens, id'er) vises kun som navn.
+TRACE_VALUES = {
+    "client_id",
+    "response_type",
+    "response_mode",
+    "scope",
+    "redirect_uri",
+    "post_logout_redirect_uri",
+    "acr_values",
+    "ui_locales",
+    "prompt",
+    "code_challenge_method",
+    "grant_type",
+    "p",
+    "policy",
+}
+
+
+def _trace_params(raw: str) -> str:
+    parts = []
+    for key, value in parse_qsl(raw, keep_blank_values=True):
+        if key.lower() in TRACE_VALUES:
+            parts.append(f"{key}={_trace_value(value)}")
+        else:
+            parts.append(f"{key}=…")
+    return "&".join(parts)
+
+
+def _trace_value(value: str) -> str:
+    if value.startswith(("http://", "https://")):
+        return _trace_url(value)
+    return value if len(value) <= 120 else value[:120] + "…"
+
+
+def _trace_url(url: str) -> str:
+    """URL uden hemmeligheder: lange stisegmenter forkortes, ukendte parametre uden værdi."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "(ugyldig URL)"
+    path = "/".join(seg if len(seg) <= 40 else seg[:8] + "…" for seg in parts.path.split("/"))
+    text = f"{parts.scheme}://{parts.hostname or ''}{path}"
+    if parts.query:
+        text += "?" + _trace_params(parts.query)
+    if parts.fragment:
+        text += "#" + _trace_params(parts.fragment)
+    return text
+
+
+def enable_login_trace(browser: Any) -> None:
+    """Skriv login-flowet i loggen (sider, omdirigeringer og login-relevante kald)."""
+    seen: set[str] = set()
+
+    def on_request(request: Any) -> None:
+        if request.resource_type not in ("document", "xhr", "fetch"):
+            return
+        line = f"{request.method} {_trace_url(request.url)}"
+        if request.method == "POST":
+            body = request.post_data or ""
+            content = request.headers.get("content-type", "")
+            if "x-www-form-urlencoded" in content and body:
+                line += f"  body: {_trace_params(body)}"
+            elif body:
+                line += f"  body: ({content.split(';')[0] or 'ukendt'}, {len(body)} tegn)"
+        if request.resource_type != "document":
+            key = line.split("?")[0]
+            if key in seen:
+                return
+            seen.add(key)
+        print(f"[login-sporing] {request.resource_type}: {line}", flush=True)
+
+    def on_response(response: Any) -> None:
+        if 300 <= response.status < 400 and response.request.resource_type == "document":
+            location = response.headers.get("location", "")
+            target = _trace_url(location) if location else "?"
+            print(f"[login-sporing]   ↳ {response.status} til {target}", flush=True)
+
+    browser.on("request", on_request)
+    browser.on("response", on_response)
+
+
+async def print_cookie_summary(browser: Any) -> None:
+    """Navn, domæne og udløb for cookies — aldrig værdien."""
+    print("[login-sporing] Cookies efter login (værdier vises ikke):", flush=True)
+    for cookie in sorted(await browser.cookies(), key=lambda c: (c["domain"], c["name"])):
+        expires = cookie.get("expires", -1)
+        until = (
+            datetime.fromtimestamp(expires, UTC).strftime("%Y-%m-%d %H:%M UTC")
+            if expires and expires > 0
+            else "sessionscookie"
+        )
+        flags = " httpOnly" if cookie.get("httpOnly") else ""
+        print(
+            f"[login-sporing]   {cookie['domain']}  {cookie['name']}  udløber: {until}{flags}",
+            flush=True,
+        )
 
 
 class SyncError(Exception):
@@ -168,6 +268,7 @@ async def run_session(
     *,
     watch: bool,
     chromium_sandbox: bool = False,
+    login_trace: bool = False,
 ) -> None:
     await asyncio.to_thread(profile.mkdir, parents=True, exist_ok=True, mode=0o700)
     async with async_playwright() as playwright:
@@ -178,6 +279,12 @@ async def run_session(
             chromium_sandbox=chromium_sandbox,
             args=["--start-maximized"],
         )
+        if login_trace:
+            print(
+                "[login-sporing] Slået til. Log ud af Coop i browservinduet og ind igen med MitID.",
+                flush=True,
+            )
+            enable_login_trace(browser)
         try:
             page = browser.pages[0] if browser.pages else await browser.new_page()
             await open_coop(page)
@@ -185,6 +292,8 @@ async def run_session(
                 try:
                     if await page.locator(LOGOUT_LINK).count() == 0:
                         await sign_in(page, ha, url)
+                        if login_trace:
+                            await print_cookie_summary(browser)
                     try:
                         count = await sync(browser.request, ha, url)
                     except LoginRequired:

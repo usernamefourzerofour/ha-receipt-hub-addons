@@ -42,3 +42,12 @@ python -m pip install playwright aiohttp lxml
 python -m playwright install chromium
 python tools/coop_sync.py https://your-ha.example --account coop --watch
 ~~~
+
+## Login trace (for development)
+
+Set `login_trace` to `true` and restart the app to write Coop's sign-in flow
+to the app log: page addresses, redirects, sign-in related requests and the
+names and expiry of the cookies Coop sets. Codes, tokens, unknown parameter
+values and cookie values are never logged. Sign out of Coop in the browser
+window and sign in again with MitID to record the whole flow. Turn the option
+off again afterwards.

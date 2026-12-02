@@ -4,6 +4,7 @@ umask 077
 
 # The import bridge holds the Supervisor token. No other service inherits it.
 account=$(python app.py account)
+trace=$(python app.py trace)
 python app.py bridge "$account" &
 bridge=$!
 unset SUPERVISOR_TOKEN HASSIO_TOKEN
@@ -38,7 +39,7 @@ as_browser websockify 127.0.0.1:6080 127.0.0.1:5900 &
 websocket=$!
 nginx -g 'daemon off;' &
 ingress=$!
-as_browser python app.py sync "$account" &
+as_browser python app.py sync "$account" "$trace" &
 worker=$!
 trap 'kill -TERM "$worker" "$ingress" "$websocket" "$vnc" "$windows" "$display" "$bridge" 2>/dev/null || true; wait || true' EXIT
 trap 'exit 0' TERM INT

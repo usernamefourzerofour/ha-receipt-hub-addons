@@ -67,7 +67,11 @@ async def bridge(account: str, token: str, group: int) -> None:
             await runner.cleanup()
 
 
-async def sync_receipts(account: str) -> None:
+def login_trace() -> bool:
+    return json.loads(OPTIONS.read_text(encoding="utf-8")).get("login_trace") is True
+
+
+async def sync_receipts(account: str, trace: bool = False) -> None:
     url = "http://localhost/import"
     async with aiohttp.ClientSession(
         connector=aiohttp.UnixConnector(path=str(SOCKET)), timeout=TIMEOUT
@@ -79,7 +83,9 @@ async def sync_receipts(account: str) -> None:
             except SyncError as err:
                 print(f"{err} Check that the Coop archive is loaded in Receipt Hub.", flush=True)
                 await asyncio.sleep(30)
-        await run_session(PROFILE / account, client, url, watch=True, chromium_sandbox=True)
+        await run_session(
+            PROFILE / account, client, url, watch=True, chromium_sandbox=True, login_trace=trace
+        )
 
 
 def main() -> None:
@@ -87,6 +93,8 @@ def main() -> None:
         command = sys.argv[1]
         if command == "account":
             print(account_name())
+        elif command == "trace":
+            print("1" if login_trace() else "0")
         elif command == "bridge":
             group = grp.getgrnam("coop-browser").gr_gid
             SOCKET.parent.mkdir(exist_ok=True)
@@ -97,7 +105,7 @@ def main() -> None:
             SOCKET.unlink(missing_ok=True)
             asyncio.run(bridge(sys.argv[2], os.environ["SUPERVISOR_TOKEN"], group))
         elif command == "sync":
-            asyncio.run(sync_receipts(sys.argv[2]))
+            asyncio.run(sync_receipts(sys.argv[2], sys.argv[3:4] == ["1"]))
         else:
             raise ValueError("Unknown app command.")
     except (KeyError, OSError, ValueError, IndexError):
