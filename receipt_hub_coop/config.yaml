@@ -1,5 +1,5 @@
 name: "Receipt Hub Coop"
-version: "0.1.2"
+version: "0.1.3"
 slug: receipt_hub_coop
 description: "Sync your own Coop receipts from Home Assistant with manual MitID sign-in."
 arch:

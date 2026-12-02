@@ -166,27 +166,32 @@ def normalize(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _cell_text(cell: Any) -> str:
+    for line_break in cell.xpath(".//br"):
+        line_break.tail = "\n" + (line_break.tail or "")
+    return cell.text_content().strip()
+
+
 def parse_receipt(fragment: str) -> str:
+    """Bonens tekst. Ukendt layout giver sidens tekst i stedet for at stoppe synken."""
     if not fragment.strip():
-        raise SyncError("Coop returned an empty receipt.")
-    root = html.fromstring(fragment)
+        return "Coop viste ingen bontekst."
+    try:
+        root = html.fromstring(fragment)
+    except (ValueError, TypeError):
+        return "Coop viste ingen bontekst."
     for node in root.xpath("//script|//style"):
         node.drop_tree()
-    tables = root.xpath("//table[contains(@style, 'pre-wrap')]")
-    if len(tables) != 1:
-        raise SyncError("Coop returned an unrecognized receipt layout.")
+    tables = root.xpath("//table[contains(@style, 'pre-wrap')]") or root.xpath("//table")
     lines = []
-    for row in tables[0].xpath(".//tr"):
-        cells = []
-        for cell in row.xpath("./td|./th"):
-            for line_break in cell.xpath(".//br"):
-                line_break.tail = "\n" + (line_break.tail or "")
-            cells.append(cell.text_content().strip())
-        lines.append("  ".join(cells))
-    text = "\n".join(lines).strip()
-    if not text:
-        raise SyncError("Coop returned a receipt without text.")
-    return text
+    if tables:
+        for table in tables:
+            for row in table.xpath(".//tr"):
+                lines.append("  ".join(_cell_text(c) for c in row.xpath("./td|./th")))
+    else:
+        lines = [part.strip() for part in root.itertext()]
+    text = "\n".join(line for line in lines if line.strip()).strip()
+    return text[:32000] if text else "Coop viste ingen bontekst."
 
 
 async def receipt_pages(client: APIRequestContext) -> AsyncIterator[list[dict[str, Any]]]:
